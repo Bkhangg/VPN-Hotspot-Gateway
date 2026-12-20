@@ -3,8 +3,10 @@ package com.bkggds.vpnhostpot;
 import android.Manifest;
 import android.app.Activity;
 import android.app.Dialog;
+import android.app.PendingIntent;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.pm.PackageInstaller;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
@@ -13,6 +15,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.util.Log;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -33,15 +36,24 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
+import java.net.URL;
 import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.List;
@@ -93,7 +105,12 @@ public class MainActivity extends Activity {
     // Updates & battery prompt
     private TextView tvUpdateTitle, tvUpdateSub, btnUpdate;
     private UpdateChecker.Release availableUpdate;
+    private UpdateChecker.Release pendingInstallUpdate;
+    private boolean downloadingUpdate = false;
     private boolean updateChecking = false;
+    private Dialog downloadDialog;
+    private TextView tvDownloadMsg;
+    private ProgressBar downloadProgress;
     private boolean updateDialogShown = false;
     private boolean batteryPromptedThisRun = false;
     private boolean batteryDialogShowing = false;
@@ -420,6 +437,42 @@ public class MainActivity extends Activity {
 
         addDivider(group, 38);
 
+        // Battery optimisation row
+        LinearLayout batRow = new LinearLayout(this);
+        batRow.setOrientation(LinearLayout.HORIZONTAL);
+        batRow.setGravity(Gravity.CENTER_VERTICAL);
+        batRow.setPadding(dp(16), dp(14), dp(16), dp(14));
+        batRow.setClickable(true);
+        batRow.setFocusable(true);
+        batRow.setBackground(Ui.ripple(this, Ui.rounded(Ui.SURFACE, 16, this), Ui.RIPPLE, 16));
+        batRow.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { onBatteryRowClick(); }
+        });
+
+        batteryDot = new View(this);
+        batteryDot.setBackground(Ui.circle(Ui.MUTED2, this));
+        LinearLayout.LayoutParams bdotlp = new LinearLayout.LayoutParams(dp(9), dp(9));
+        bdotlp.rightMargin = dp(13);
+        batRow.addView(batteryDot, bdotlp);
+
+        LinearLayout batText = new LinearLayout(this);
+        batText.setOrientation(LinearLayout.VERTICAL);
+        tvBatteryTitle = Ui.tv(this, "Không giới hạn pin", 15, Ui.TEXT, true);
+        batText.addView(tvBatteryTitle);
+        tvBatterySub = Ui.tv(this, "", 13, Ui.MUTED, false);
+        batText.addView(tvBatterySub, topParams(2));
+        batRow.addView(batText, new LinearLayout.LayoutParams(0, WRAP, 1f));
+
+        btnBattery = Ui.tv(this, "Cấp quyền", 13, Ui.ACCENT, true);
+        btnBattery.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams bblp = new LinearLayout.LayoutParams(WRAP, WRAP);
+        bblp.leftMargin = dp(10);
+        batRow.addView(btnBattery, bblp);
+
+        group.addView(batRow);
+
+        addDivider(group, 38);
+
         // Auto-start row
         LinearLayout autoRow = new LinearLayout(this);
         autoRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -458,42 +511,8 @@ public class MainActivity extends Activity {
         autoRow.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { switchAuto.performClick(); }
         });
+
         group.addView(autoRow);
-
-        addDivider(group, 38);
-
-        // Battery optimisation row
-        LinearLayout batRow = new LinearLayout(this);
-        batRow.setOrientation(LinearLayout.HORIZONTAL);
-        batRow.setGravity(Gravity.CENTER_VERTICAL);
-        batRow.setPadding(dp(16), dp(14), dp(16), dp(14));
-        batRow.setClickable(true);
-        batRow.setFocusable(true);
-        batRow.setBackground(Ui.ripple(this, Ui.rounded(Ui.SURFACE, 16, this), Ui.RIPPLE, 16));
-        batRow.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { onBatteryRowClick(); }
-        });
-
-        batteryDot = new View(this);
-        batteryDot.setBackground(Ui.circle(Ui.MUTED2, this));
-        LinearLayout.LayoutParams bdotlp = new LinearLayout.LayoutParams(dp(9), dp(9));
-        bdotlp.rightMargin = dp(13);
-        batRow.addView(batteryDot, bdotlp);
-
-        LinearLayout batText = new LinearLayout(this);
-        batText.setOrientation(LinearLayout.VERTICAL);
-        tvBatteryTitle = Ui.tv(this, "Không giới hạn pin", 15, Ui.TEXT, true);
-        batText.addView(tvBatteryTitle);
-        tvBatterySub = Ui.tv(this, "", 13, Ui.MUTED, false);
-        batText.addView(tvBatterySub, topParams(2));
-        batRow.addView(batText, new LinearLayout.LayoutParams(0, WRAP, 1f));
-
-        btnBattery = Ui.tv(this, "Cấp quyền", 13, Ui.ACCENT, true);
-        btnBattery.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams bblp = new LinearLayout.LayoutParams(WRAP, WRAP);
-        bblp.leftMargin = dp(10);
-        batRow.addView(btnBattery, bblp);
-        group.addView(batRow);
 
         col.addView(group);
 
@@ -764,7 +783,7 @@ public class MainActivity extends Activity {
         name.setGravity(Gravity.CENTER);
         col.addView(name, topParams(10));
 
-        String version = "2.2";
+        String version = "2.3";
         try {
             version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (Throwable ignored) {}
@@ -995,7 +1014,7 @@ public class MainActivity extends Activity {
         try {
             return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (Throwable t) {
-            return "2.2";
+            return "2.3";
         }
     }
 
@@ -1139,6 +1158,9 @@ public class MainActivity extends Activity {
         handler.postDelayed(new Runnable() {
             @Override public void run() { maybeShowPendingUpdateDialog(); }
         }, 1000);
+        handler.postDelayed(new Runnable() {
+            @Override public void run() { maybeContinuePendingInstall(); }
+        }, 350);
     }
 
     @Override
@@ -1151,6 +1173,9 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         handler.removeCallbacksAndMessages(null);
+        if (downloadDialog != null && downloadDialog.isShowing()) {
+            try { downloadDialog.dismiss(); } catch (Throwable ignored) {}
+        }
         unregisterShizukuListeners();
         unregisterBackCallback();
         super.onDestroy();
@@ -1847,10 +1872,11 @@ public class MainActivity extends Activity {
                     }
                     if (btnUpdate != null) btnUpdate.setText(t("Tải về"));
                     if (!updateDialogShown) {
-                        if (resumed) {
+                        if (resumed && !batteryDialogShowing) {
                             showUpdateDialog(release);
                         } else {
                             pendingUpdateDialog = true;
+                            maybeShowPendingUpdateDialog();
                         }
                     }
                 } else {
@@ -1893,11 +1919,233 @@ public class MainActivity extends Activity {
         if (!body.isEmpty()) {
             msg.append("\n\n").append(t("Có gì mới")).append(":\n").append(body);
         }
-        showAppDialog("Có bản cập nhật mới", msg.toString(), "Tải về",
+        showAppDialog("Có bản cập nhật mới", msg.toString(), "Cập nhật ngay",
                 new Runnable() {
-                    @Override public void run() { openUpdateUrl(r); }
+                    @Override public void run() { startUpdateInstall(r); }
                 },
                 "Để sau", null);
+    }
+
+    private boolean canInstallPackages() {
+        try {
+            return Build.VERSION.SDK_INT < 26 || getPackageManager().canRequestPackageInstalls();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private void startUpdateInstall(final UpdateChecker.Release r) {
+        if (r == null || downloadingUpdate) return;
+        if (r.apkUrl == null || r.apkUrl.isEmpty()) {
+            openUpdateUrl(r);
+            return;
+        }
+        if (!canInstallPackages()) {
+            showAppDialog("Cấp quyền cài ứng dụng",
+                    "Để cài bản cập nhật, hãy cho phép VPN Hotspot cài đặt ứng dụng từ nguồn không xác định.",
+                    "Mở cài đặt",
+                    new Runnable() {
+                        @Override public void run() {
+                            pendingInstallUpdate = r;
+                            openUnknownSourcesSettings();
+                        }
+                    },
+                    "Để sau", null);
+            return;
+        }
+        downloadAndInstall(r);
+    }
+
+    private void openUnknownSourcesSettings() {
+        try {
+            Intent i = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:" + getPackageName()));
+            startActivity(i);
+        } catch (Throwable t) {
+            try {
+                startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES));
+            } catch (Throwable t2) {
+                pendingInstallUpdate = null;
+                toast("Không mở được cài đặt quyền cài ứng dụng");
+            }
+        }
+    }
+
+    private void maybeContinuePendingInstall() {
+        if (pendingInstallUpdate == null || downloadingUpdate) return;
+        if (canInstallPackages()) {
+            UpdateChecker.Release r = pendingInstallUpdate;
+            pendingInstallUpdate = null;
+            downloadAndInstall(r);
+        }
+    }
+
+    private Dialog showDownloadDialog() {
+        final Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(22), dp(22), dp(22), dp(20));
+        panel.setBackground(Ui.rounded(Ui.SURFACE, 20, this));
+        panel.addView(Ui.tv(this, "Đang tải bản cập nhật…", 17, Ui.TEXT, true),
+                new LinearLayout.LayoutParams(MATCH, WRAP));
+        tvDownloadMsg = Ui.tv(this, tf("Đang tải… %d%%", 0), 14, Ui.MUTED, false);
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(MATCH, WRAP);
+        mlp.topMargin = dp(8);
+        panel.addView(tvDownloadMsg, mlp);
+        downloadProgress = new ProgressBar(this, null,
+                android.R.attr.progressBarStyleHorizontal);
+        downloadProgress.setMax(100);
+        downloadProgress.setProgress(0);
+        downloadProgress.setProgressTintList(ColorStateList.valueOf(Ui.ACCENT));
+        downloadProgress.setProgressBackgroundTintList(ColorStateList.valueOf(Ui.SURFACE2));
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(MATCH, dp(6));
+        plp.topMargin = dp(16);
+        panel.addView(downloadProgress, plp);
+        dialog.setContentView(panel);
+        dialog.setCancelable(false);
+        dialog.setCanceledOnTouchOutside(false);
+        Window dw = dialog.getWindow();
+        if (dw != null) {
+            dw.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            dw.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            WindowManager.LayoutParams lp = dw.getAttributes();
+            lp.dimAmount = 0.6f;
+            dw.setAttributes(lp);
+        }
+        dialog.show();
+        Window dw2 = dialog.getWindow();
+        if (dw2 != null) {
+            int width = Math.min(dp(340), getResources().getDisplayMetrics().widthPixels - dp(40));
+            dw2.setLayout(width, WRAP);
+        }
+        return dialog;
+    }
+
+    private void downloadAndInstall(final UpdateChecker.Release r) {
+        if (downloadingUpdate) return;
+        if (!canInstallPackages()) {
+            startUpdateInstall(r);
+            return;
+        }
+        downloadingUpdate = true;
+        downloadDialog = showDownloadDialog();
+        final String url = r.apkUrl;
+        final String safeVersion = r.version == null || r.version.isEmpty() ? "latest" : r.version;
+        new Thread(new Runnable() {
+            @Override public void run() {
+                HttpURLConnection conn = null;
+                File outFile = new File(getCacheDir(), "update-" + safeVersion + ".apk");
+                String error = null;
+                try {
+                    URL u = new URL(url);
+                    conn = (HttpURLConnection) u.openConnection();
+                    conn.setConnectTimeout(15000);
+                    conn.setReadTimeout(30000);
+                    conn.setRequestProperty("User-Agent", "VPN-Hotspot-App");
+                    conn.setInstanceFollowRedirects(true);
+                    int code = conn.getResponseCode();
+                    if (code != 200) throw new IOException("HTTP " + code);
+                    int total = conn.getContentLength();
+                    InputStream in = conn.getInputStream();
+                    try {
+                        FileOutputStream fos = new FileOutputStream(outFile);
+                        try {
+                            byte[] buf = new byte[16384];
+                            long done = 0;
+                            long lastReport = 0;
+                            int n;
+                            while ((n = in.read(buf)) > 0) {
+                                fos.write(buf, 0, n);
+                                done += n;
+                                if (total > 0 && done - lastReport >= 32768) {
+                                    lastReport = done;
+                                    final int pct = (int) Math.min(100, done * 100 / total);
+                                    handler.post(new Runnable() {
+                                        @Override public void run() {
+                                            if (tvDownloadMsg != null) {
+                                                tvDownloadMsg.setText(tf("Đang tải… %d%%", pct));
+                                            }
+                                            if (downloadProgress != null) {
+                                                downloadProgress.setProgress(pct);
+                                            }
+                                        }
+                                    });
+                                }
+                            }
+                        } finally {
+                            try { fos.close(); } catch (Throwable ignored) {}
+                        }
+                    } finally {
+                        try { in.close(); } catch (Throwable ignored) {}
+                    }
+                    if (outFile.length() <= 0) throw new IOException("empty file");
+                } catch (Throwable t) {
+                    error = t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage();
+                    Log.w("VpgUpdate", "download failed", t);
+                } finally {
+                    if (conn != null) {
+                        try { conn.disconnect(); } catch (Throwable ignored) {}
+                    }
+                }
+                final String ferr = error;
+                handler.post(new Runnable() {
+                    @Override public void run() {
+                        downloadingUpdate = false;
+                        if (downloadDialog != null && downloadDialog.isShowing()) {
+                            try { downloadDialog.dismiss(); } catch (Throwable ignored) {}
+                        }
+                        downloadDialog = null;
+                        tvDownloadMsg = null;
+                        downloadProgress = null;
+                        if (isFinishing() || isDestroyed()) return;
+                        if (ferr != null) {
+                            toast(t("Tải bản cập nhật thất bại") + ": " + ferr);
+                            return;
+                        }
+                        if (outFile.length() > 0) installApk(outFile);
+                    }
+                });
+            }
+        }, "update-download").start();
+    }
+
+    private void installApk(File file) {
+        try {
+            PackageInstaller installer = getPackageManager().getPackageInstaller();
+            PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(
+                    PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+            params.setAppPackageName(getPackageName());
+            params.setSize(file.length());
+            int sessionId = installer.createSession(params);
+            PackageInstaller.Session session = installer.openSession(sessionId);
+            try {
+                FileInputStream in = new FileInputStream(file);
+                try {
+                    OutputStream out = session.openWrite("base.apk", 0, file.length());
+                    try {
+                        byte[] buf = new byte[65536];
+                        int n;
+                        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                        session.fsync(out);
+                    } finally {
+                        try { out.close(); } catch (Throwable ignored) {}
+                    }
+                } finally {
+                    try { in.close(); } catch (Throwable ignored) {}
+                }
+                Intent result = new Intent(this, InstallResultReceiver.class);
+                PendingIntent pi = PendingIntent.getBroadcast(this, sessionId, result,
+                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
+                session.commit(pi.getIntentSender());
+            } finally {
+                try { session.close(); } catch (Throwable ignored) {}
+            }
+        } catch (Throwable t) {
+            Log.w("VpgUpdate", "install failed", t);
+            toast(t("Không mở được trình cài đặt") + ": "
+                    + (t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage()));
+        }
     }
 
     private void openUpdateUrl(UpdateChecker.Release r) {

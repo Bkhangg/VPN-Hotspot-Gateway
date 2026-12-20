@@ -285,6 +285,19 @@ final class Lang {
         put("Không mở được liên kết: ", "Couldn't open link: ");
         put("Kiểm tra lại", "Check again");
         put("Đang kiểm tra bản cập nhật…", "Checking for updates…");
+        put("Cập nhật ngay", "Update now");
+        put("Cấp quyền cài ứng dụng", "Allow app installation");
+        put("Để cài bản cập nhật, hãy cho phép VPN Hotspot cài đặt ứng dụng từ nguồn không xác định.",
+                "To install the update, allow VPN Hotspot to install apps from unknown sources.");
+        put("Mở cài đặt", "Open settings");
+        put("Không mở được cài đặt quyền cài ứng dụng",
+                "Couldn't open app installation permission settings");
+        put("Đang tải bản cập nhật…", "Downloading update…");
+        put("Đang tải… %d%%", "Downloading… %d%%");
+        put("Tải bản cập nhật thất bại", "Failed to download the update");
+        put("Không mở được trình cài đặt", "Couldn't open the installer");
+        put("Đã cài đặt bản cập nhật", "Update installed");
+        put("Cài đặt thất bại: ", "Installation failed: ");
 
         // Quick Settings tile
         put("VPN Hotspot", "VPN Hotspot");
