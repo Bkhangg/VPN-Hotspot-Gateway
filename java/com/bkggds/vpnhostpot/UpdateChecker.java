@@ -3,6 +3,7 @@ package com.bkggds.vpnhostpot;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Log;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -19,6 +20,7 @@ import java.util.concurrent.ThreadFactory;
 
 /** Checks the latest GitHub release for this app. */
 final class UpdateChecker {
+    private static final String TAG = "VpgUpdate";
     static final String REPO_OWNER = "Bkhangg";
     static final String REPO_NAME = "VPN-Hotspot-Gateway";
     static final String API_URL = "https://api.github.com/repos/" + REPO_OWNER + "/" + REPO_NAME + "/releases/latest";
@@ -84,6 +86,7 @@ final class UpdateChecker {
                             if (!m.isEmpty()) msg = m;
                         } catch (Throwable ignored) {}
                         error = msg;
+                        Log.w(TAG, "GitHub API HTTP " + code + ": " + body);
                     } else {
                         JSONObject o = new JSONObject(body);
                         Release r = new Release();
@@ -107,10 +110,13 @@ final class UpdateChecker {
                             }
                         }
                         if (r.htmlUrl.isEmpty()) r.htmlUrl = RELEASES_URL;
+                        Log.i(TAG, "latest release tag=" + r.tag + " version=" + r.version
+                                + " apk=" + r.apkUrl);
                         release = r;
                     }
                 } catch (Throwable t) {
                     error = t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage();
+                    Log.w(TAG, "update check failed", t);
                 } finally {
                     if (conn != null) {
                         try { conn.disconnect(); } catch (Throwable ignored) {}
