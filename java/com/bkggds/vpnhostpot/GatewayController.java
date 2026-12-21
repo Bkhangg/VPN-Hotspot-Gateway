@@ -47,6 +47,7 @@ public final class GatewayController {
     private static volatile String state = "IDLE";
     private static volatile String detail = "Chưa chạy";
     private static volatile boolean active = false;
+    private static volatile String lastTileKey = null;
     private static volatile Listener listener;
 
     private static volatile IGateway service;
@@ -199,9 +200,9 @@ public final class GatewayController {
         if (!submitted && done != null) MAIN.post(done);
     }
 
-    /** Called from a foreground service timer while active to refresh counters. */
+    /** Called from a timer while sharing or the manual proxy is on to refresh counters. */
     public static void refresh() {
-        if (!active) return;
+        if (!active && !proxyOn) return;
         submit(new Runnable() {
             @Override public void run() {
                 try {
@@ -249,6 +250,14 @@ public final class GatewayController {
             try {
                 c.getSharedPreferences("vpnhotspot", Context.MODE_PRIVATE).edit()
                         .putBoolean("gateway_was_active", a).apply();
+            } catch (Throwable ignored) {}
+        }
+        final String tileKey = s + ":" + a;
+        if (c != null && !tileKey.equals(lastTileKey)) {
+            lastTileKey = tileKey;
+            try {
+                android.service.quicksettings.TileService.requestListeningState(c,
+                        new ComponentName(c, QsTileService.class));
             } catch (Throwable ignored) {}
         }
         final Listener l = listener;

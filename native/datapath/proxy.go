@@ -26,6 +26,30 @@ type proxyServer struct {
 	port  int
 	conns atomic.Int64
 	total atomic.Int64
+	up    atomic.Uint64
+	down  atomic.Uint64
+}
+
+// countReader credits bytes sent upstream (client -> target) while the HTTP
+// transport reads the request body.
+type countReader struct {
+	r io.Reader
+	n *atomic.Uint64
+}
+
+func (c *countReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	if n > 0 {
+		c.n.Add(uint64(n))
+	}
+	return n, err
+}
+
+func (c *countReader) Close() error {
+	if cl, ok := c.r.(io.Closer); ok {
+		return cl.Close()
+	}
+	return nil
 }
 
 var proxyState = &proxyServer{}
@@ -171,7 +195,7 @@ func handleSOCKS5(c net.Conn, br *bufio.Reader) {
 	defer up.Close()
 	writeSOCKSReply(c, 0)
 	_ = c.SetDeadline(time.Time{})
-	pipeConns(c, br, up)
+	proxyState.pipeConns(c, br, up)
 }
 
 func writeSOCKSReply(c net.Conn, code byte) {
@@ -202,7 +226,7 @@ func handleHTTPProxy(c net.Conn, br *bufio.Reader) {
 				up.Close()
 				return
 			}
-			pipeConns(c, br, up)
+			proxyState.pipeConns(c, br, up)
 			up.Close()
 			return
 		}
@@ -216,13 +240,16 @@ func handleHTTPProxy(c net.Conn, br *bufio.Reader) {
 		req.RequestURI = ""
 		req.Header.Del("Proxy-Connection")
 		req.Header.Del("Proxy-Authorization")
+		if req.Body != nil {
+			req.Body = &countReader{r: req.Body, n: &proxyState.up}
+		}
 		resp, err := proxyTransport.RoundTrip(req)
 		if err != nil {
 			_, _ = io.WriteString(c, "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
 			return
 		}
 		resp.Header.Del("Proxy-Connection")
-		werr := resp.Write(c)
+		werr := resp.Write(countWriter{c, &proxyState.down})
 		_ = resp.Body.Close()
 		if werr != nil || req.Close || resp.Close {
 			return
@@ -315,17 +342,17 @@ func lookupIPv4(r *net.Resolver, ctx context.Context, host string) string {
 
 // ---------- byte relay ----------
 
-func pipeConns(client net.Conn, clientReader io.Reader, up net.Conn) {
+func (p *proxyServer) pipeConns(client net.Conn, clientReader io.Reader, up net.Conn) {
 	done := make(chan struct{}, 2)
 	go func() {
-		_, _ = io.Copy(up, clientReader)
+		_, _ = io.Copy(countWriter{up, &p.up}, clientReader)
 		if cw, ok := up.(interface{ CloseWrite() error }); ok {
 			_ = cw.CloseWrite()
 		}
 		done <- struct{}{}
 	}()
 	go func() {
-		_, _ = io.Copy(client, up)
+		_, _ = io.Copy(countWriter{client, &p.down}, up)
 		if cw, ok := client.(interface{ CloseWrite() error }); ok {
 			_ = cw.CloseWrite()
 		}

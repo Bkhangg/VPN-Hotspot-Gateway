@@ -149,8 +149,17 @@ public class MainActivity extends Activity {
         }
     };
 
+    private long lastStatsRefresh = 0;
+
     private final Runnable poller = new Runnable() {
         @Override public void run() {
+            if (GatewayController.isActive() || GatewayController.isProxyOn()) {
+                long now = android.os.SystemClock.uptimeMillis();
+                if (now - lastStatsRefresh >= 1000) {
+                    lastStatsRefresh = now;
+                    GatewayController.refresh();
+                }
+            }
             updateUi();
             maybeRestoreOnResume();
             handler.postDelayed(this, 500);
@@ -783,7 +792,7 @@ public class MainActivity extends Activity {
         name.setGravity(Gravity.CENTER);
         col.addView(name, topParams(10));
 
-        String version = "2.3";
+        String version = "2.4";
         try {
             version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (Throwable ignored) {}
@@ -1014,7 +1023,7 @@ public class MainActivity extends Activity {
         try {
             return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (Throwable t) {
-            return "2.3";
+            return "2.4";
         }
     }
 

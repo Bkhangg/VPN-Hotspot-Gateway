@@ -97,6 +97,7 @@ public class GatewayService extends IGateway.Stub {
     private InputStream proxyIn;
     private OutputStream proxyOut;
     private boolean proxyOn = false;
+    private long proxyUp, proxyDown;
     private int proxyPort = 7897;
     private String proxyBindIp = "";
     private String proxyAddr = "";
@@ -277,6 +278,7 @@ public class GatewayService extends IGateway.Stub {
             readStatsLocked();
         }
         checkProxyAliveLocked();
+        if (proxyOn) readProxyStatsLocked();
         String result = statusLocked();
         if (!active && !proxyOn && !starting) scheduleProcessExit(3000);
         return result;
@@ -320,8 +322,8 @@ public class GatewayService extends IGateway.Stub {
             o.put("active", active);
             o.put("detail", detail);
             o.put("interface", iface == null ? "" : iface);
-            o.put("up", statUp);
-            o.put("down", statDown);
+            o.put("up", statUp + proxyUp);
+            o.put("down", statDown + proxyDown);
             o.put("tcp", statTcp);
             o.put("udp", statUdp);
             o.put("proxyOn", proxyOn);
@@ -463,6 +465,29 @@ public class GatewayService extends IGateway.Stub {
                 // timeout while idle is normal
             } catch (Throwable t) {
                 Log.w(TAG, "readStats: " + t);
+            }
+        }
+    }
+
+    private void readProxyStatsLocked() {
+        if (proxyClient == null || proxyOut == null || proxyIn == null) return;
+        synchronized (ioLock) {
+            try {
+                proxyClient.setSoTimeout(500);
+                proxyOut.write("STATS\n".getBytes("UTF-8"));
+                proxyOut.flush();
+                String line = readLine(proxyIn);
+                if (line != null && line.startsWith("STATS ")) {
+                    String[] p = line.split(" ");
+                    if (p.length >= 3) {
+                        proxyUp = Long.parseLong(p[1]);
+                        proxyDown = Long.parseLong(p[2]);
+                    }
+                }
+            } catch (java.net.SocketTimeoutException ignored) {
+                // timeout while idle is normal
+            } catch (Throwable t) {
+                Log.w(TAG, "readProxyStats: " + t);
             }
         }
     }
@@ -614,6 +639,8 @@ public class GatewayService extends IGateway.Stub {
             }
         }
         proxyOn = false;
+        proxyUp = 0;
+        proxyDown = 0;
     }
 
     private String hotspotAddress() {

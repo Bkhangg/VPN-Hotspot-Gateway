@@ -39,6 +39,21 @@ type counters struct {
 	udp  atomic.Uint64
 }
 
+// countWriter credits bytes as they are copied, so the UI shows live traffic
+// on long-lived TCP flows instead of only after the connection closes.
+type countWriter struct {
+	w io.Writer
+	n *atomic.Uint64
+}
+
+func (c countWriter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	if n > 0 {
+		c.n.Add(uint64(n))
+	}
+	return n, err
+}
+
 type netState struct {
 	mu   sync.RWMutex
 	ctl  *net.TCPConn
@@ -133,7 +148,8 @@ func runProxyOnly(sockPath string) {
 			proxyState.stop()
 			return
 		case msg == "STATS":
-			_, _ = conn.Write([]byte("STATS 0 0 0 0\n"))
+			_, _ = conn.Write([]byte(fmt.Sprintf("STATS %d %d 0 0\n",
+				proxyState.up.Load(), proxyState.down.Load())))
 		case strings.HasPrefix(msg, "PROXY"):
 			_, _ = conn.Write([]byte(proxyCommand(msg) + "\n"))
 		}
@@ -249,8 +265,7 @@ func relayTCP(client *gonet.TCPConn, up *net.TCPConn, st *counters) {
 	defer up.Close()
 	done := make(chan struct{}, 2)
 	go func() {
-		n, _ := io.Copy(up, client)
-		st.up.Add(uint64(n))
+		_, _ = io.Copy(countWriter{up, &st.up}, client)
 		if cw, ok := interface{}(client).(closeWriter); ok {
 			cw.CloseWrite()
 		} else if cw, ok := interface{}(up).(closeWriter); ok {
@@ -259,8 +274,7 @@ func relayTCP(client *gonet.TCPConn, up *net.TCPConn, st *counters) {
 		done <- struct{}{}
 	}()
 	go func() {
-		n, _ := io.Copy(client, up)
-		st.down.Add(uint64(n))
+		_, _ = io.Copy(countWriter{client, &st.down}, up)
 		if cw, ok := interface{}(up).(closeWriter); ok {
 			cw.CloseWrite()
 		}

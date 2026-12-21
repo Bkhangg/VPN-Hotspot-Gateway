@@ -48,6 +48,7 @@ public class QsTileService extends TileService {
             }
             Tile tile = getQsTile();
             if (tile != null) {
+                tile.setState(Tile.STATE_INACTIVE);
                 tile.setSubtitle(Lang.t(this, "Đang dừng..."));
                 tile.updateTile();
             }
